@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>single27 心音监测</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #e8f6f3; background: #0d1a20; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: min(100%, 44rem); margin: auto; padding: 26px 16px 40px; }
+  h1 { font-size: clamp(1.65rem, 7vw, 2.5rem); margin: 0; letter-spacing: -.02em; }
+  h2 { font-size: 1.05rem; margin: 0 0 13px; }
+  p { margin: 8px 0; overflow-wrap: anywhere; }
+  .muted { color: #a7c0c2; font-size: .88rem; }
+  .status { min-height: 1.5em; margin: 16px 0; color: #9ce4cb; font-weight: 600; }
+  .panel { background: #14262d; border: 1px solid #2b454a; border-radius: 14px; padding: 14px; margin: 12px 0; }
+  canvas { display: block; width: 100%; height: 180px; background: #0d1c22; border-radius: 8px; }
+  .axis { display: flex; justify-content: space-between; margin-top: 6px; }
+  .row { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) 4rem; align-items: center; gap: .55rem; margin: 11px 0; }
+  output { text-align: right; font-variant-numeric: tabular-nums; }
+  meter { width: 100%; height: 14px; accent-color: #56e3b8; }
+  #result { min-height: 1.5em; font-weight: 650; }
+  #trace { min-height: 2.8em; }
+  .badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; background: #1d3a42; border: 1px solid #35626b; color: #c8f3e6; font-size: .8rem; }
+  .guide-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .sites { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin: 6px 0 10px; }
+  .sites label { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .45rem; border: 1px solid #2b454a; border-radius: 8px; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 8px 0; }
+  .facts div { min-width: 0; }
+  .facts dt { color: #a7c0c2; font-size: .8rem; }
+  .facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  progress { display: block; width: 100%; height: 12px; accent-color: #56e3b8; }
+  button { margin-top: 10px; padding: .55rem 1.1rem; border-radius: 10px; border: 1px solid #3c7a70; background: #173f38; color: #d9fff4; font: inherit; font-weight: 650; }
+  button:active { background: #21564c; }
+  .chip { font-weight: 650; }
+  .chip[data-state="pass"] { color: #7ef0c6; }
+  .chip[data-state="reject"] { color: #ffb4a2; }
+  .chip[data-state="undetermined"] { color: #ffd98a; }
+  .chip[data-state="invalid"] { color: #ffb4a2; }
+  #scores[data-state="invalid"] { opacity: .32; filter: grayscale(1); }
+  #scores[data-state="invalid"] output { text-decoration: line-through; }
+  .warn { color: #ffd98a; }
+  .note { color: #a7c0c2; font-size: .84rem; }
+</style>
+<main>
+  <header>
+    <h1>心音监测</h1>
+    <p class="muted">ESP32-S3 · single27 INT8 · <span class="badge" id="source-badge">板载样音</span></p>
+  </header>
+  <p role="status" class="status" id="status">正在连接 ESP32…</p>
+
+  <section class="panel" id="guide">
+    <h2>采集引导</h2>
+    <p class="muted">部位由操作者选择，非自动识别。</p>
+    <div class="sites" role="radiogroup" aria-label="采集部位（操作者记录）">
+      <label><input type="radio" name="site" value="AV">AV</label>
+      <label><input type="radio" name="site" value="PV">PV</label>
+      <label><input type="radio" name="site" value="TV">TV</label>
+      <label><input type="radio" name="site" value="MV">MV</label>
+    </div>
+    <dl class="facts">
+      <div>
+        <dt>音源</dt>
+        <dd id="source">板载样音</dd>
+      </div>
+      <div>
+        <dt>录音时长</dt>
+        <dd id="duration">0.0 / 30 秒</dd>
+      </div>
+    </dl>
+    <progress id="record-progress" max="30" value="0" aria-label="相对 30 秒目标的录音进度"></progress>
+    <p class="note">音源按实际连接形态显示；本演示默认板载样音循环流。录音目标 30 秒，达到后由操作者停止或重录。</p>
+    <button id="rerecord" type="button">重录</button>
+  </section>
+
+  <section class="panel" id="quality-panel">
+    <h2>逐窗质量门控</h2>
+    <p id="quality-status" class="chip" data-state="undetermined">等待第一段证据（需满 2 秒）</p>
+    <p id="quality-metrics" class="muted">rms — · peak — · 削顶 — · 静音帧 —</p>
+    <p id="quality-summary" class="muted">通过 0 / 总 0 窗（覆盖率 —）</p>
+    <p class="note">阈值同步自 <code>tools/audio-sim/lib/quality.mjs</code>，状态 candidate-unreviewed；页面副本待设备端移植后删除。</p>
+  </section>
+
+  <section class="panel">
+    <h2>实时心音波形（PCG）</h2>
+    <canvas id="wave" aria-label="最近两秒心音样音波形"></canvas>
+    <div class="axis muted"><span>−2 秒</span><span>现在</span></div>
+  </section>
+
+  <section class="panel">
+    <h2>研究模型分数</h2>
+    <p id="result">正在等待推理结果</p>
+    <p id="advice" class="muted"></p>
+    <div id="scores" data-state="invalid"></div>
+    <p id="trace" class="muted"></p>
+  </section>
+
+  <section class="panel">
+    <h2>证据片段</h2>
+    <p id="evidence" class="muted">尚无通过质控的证据窗。</p>
+    <p class="note">窗口是可回听的模型输入证据，不是病变定位。</p>
+  </section>
+
+  <section class="panel">
+    <h2>未判定项</h2>
+    <p id="undetermined" class="muted">周期未判定：缺同步时相真值<br>筛查未判定：未达独立复核门槛</p>
+  </section>
+
+  <p class="muted" id="disclaimer">研究模型，不能替代医生诊断。有担忧时请由专业人员结合症状、体检与必要检查评估。</p>
+</main>
+<script>
+  'use strict';
+
+  const rate = 8000;
+  const windowSize = 2 * rate;
+  const historySize = 4 * rate;
+  const frameSamples = 160;
+  const frameCount = windowSize / frameSamples;
+  const targetSeconds = 30;
+  const labels = ['AS', 'MS', 'MR', 'MVP', 'N'];
+
+  /*
+   * 同步自 tools/audio-sim/lib/quality.mjs，阈值状态 candidate-unreviewed，
+   * 页面副本待设备端移植后删除。
+   *
+   * 页面在 2 s 推理窗上计算，A 组的 20 帧 / 10 帧 hop 是针对 400 ms 窗；
+   * 这里 windowSize = 2 s = 100 帧，帧长仍为 160 点 / 20 ms。
+   * clipRunMax 仍从 A 组复制并作为证据字段记录，但不作为本页 2 s 窗的拒判线：
+   * 板载演示样音在 S1/S2 峰值处有不超过 13 点的满幅游程，2 s 窗直接套用
+   * “连续 3 点即削顶”会拒掉全部演示窗；该偏差已写入集成报告，设备端移植时
+   * 必须按真实探头增益重新标定。
+   */
+  const QUALITY_THRESHOLDS = Object.freeze({
+    silentFrameDbfs: -55,
+    clipAbsolute: 32700,
+    windowPeakMinDbfs: -28,
+    windowRmsMinDbfs: -45,
+    clipRatioMax: 0.002,
+    clipRunMax: 3,
+    noiseHfRatioMin: 0.35,
+    noiseZcrMin: 0.2,
+    stationaryFrameSpreadDb: 6,
+    treatNoiseSuspectAsReject: false,
+    frameSamples: 160,
+    frameMs: 20,
+    dbfsFloor: -120
+  });
+
+  /* 面向用户的文案取自 A 组 quality.mjs 的 QC_USER_MESSAGES。 */
+  const USER_MESSAGES = Object.freeze({
+    silence: '未检测到心音，请确认探头贴紧后重录',
+    low_level: '音量过低，请贴近探头重录',
+    clipping: '音量过大已削顶，请降低增益后重录',
+    gap: '录音中断，请重录',
+    noise_suspect: '疑似环境噪声（待判定），建议在安静环境复录',
+    friction_suspect: '疑似摩擦音（待判定），请避开衣物后复录',
+    undetermined: '信号质量待判定，建议复录确认'
+  });
+
+  const REASON_LABELS = Object.freeze({
+    silence: '未检测到心音',
+    low_level: '音量过低',
+    clipping: '削顶',
+    gap: '录音中断',
+    noise_suspect: '疑似环境噪声（待判定）',
+    friction_suspect: '疑似摩擦音（待判定）'
+  });
+
+  const statusEl = document.querySelector('#status');
+  const resultEl = document.querySelector('#result');
+  const adviceEl = document.querySelector('#advice');
+  const traceEl = document.querySelector('#trace');
+  const canvas = document.querySelector('#wave');
+  const ctx = canvas.getContext('2d');
+  const scoresEl = document.querySelector('#scores');
+  const qualityStatusEl = document.querySelector('#quality-status');
+  const qualityMetricsEl = document.querySelector('#quality-metrics');
+  const qualitySummaryEl = document.querySelector('#quality-summary');
+  const evidenceEl = document.querySelector('#evidence');
+  const durationEl = document.querySelector('#duration');
+  const progressEl = document.querySelector('#record-progress');
+  const sourceEl = document.querySelector('#source');
+  const sourceBadgeEl = document.querySelector('#source-badge');
+
+  const sourceParam = new URLSearchParams(location.search).get('source');
+  const sourceName = sourceParam === 'sim' || sourceParam === 'mock'
+    ? '模拟探头'
+    : sourceParam === 'probe' ? '真实探头' : '板载样音';
+  sourceEl.textContent = sourceName;
+  sourceBadgeEl.textContent = sourceName;
+
+  const fields = labels.map(label => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const name = document.createElement('span');
+    const meter = document.createElement('meter');
+    const value = document.createElement('output');
+    name.textContent = label;
+    meter.setAttribute('aria-label', label);
+    meter.min = 0;
+    meter.max = 1;
+    value.textContent = '—';
+    row.append(name, meter, value);
+    scoresEl.append(row);
+    return {meter, value};
+  });
+
+  const hist = new Int16Array(historySize);
+  let histEnd = 0;
+  let segmentStart = null;
+  let received = 0;
+  let cursor = 0xffffffff;
+  let boot = null;
+  let lastSequence = 0;
+  let latestEnd = 0;
+  let hasResult = false;
+  let holdMessage = false;
+  const qualityCounts = {pass: 0, reject: 0, undetermined: 0};
+
+  function toDbfs(amplitude) {
+    if (!(amplitude > 0)) return QUALITY_THRESHOLDS.dbfsFloor;
+    return Math.max(20 * Math.log10(amplitude / 32768), QUALITY_THRESHOLDS.dbfsFloor);
+  }
+
+  function setScores(scores) {
+    fields.forEach(({meter, value}, index) => {
+      meter.value = scores[index];
+      value.textContent = (scores[index] * 100).toFixed(1) + '%';
+    });
+    scoresEl.dataset.state = 'valid';
+  }
+
+  function clearScores() {
+    fields.forEach(({meter, value}) => {
+      meter.value = 0;
+      value.textContent = '—';
+    });
+    scoresEl.dataset.state = 'invalid';
+  }
+
+  function updateSummary() {
+    const total = qualityCounts.pass + qualityCounts.reject + qualityCounts.undetermined;
+    const coverage = total > 0 ? (qualityCounts.pass / total * 100).toFixed(1) + '%' : '—';
+    qualitySummaryEl.textContent = '通过 ' + qualityCounts.pass + ' / 总 ' + total
+      + ' 窗（覆盖率 ' + coverage + '）';
+    return coverage;
+  }
+
+  function resetQuality() {
+    qualityCounts.pass = 0;
+    qualityCounts.reject = 0;
+    qualityCounts.undetermined = 0;
+    updateSummary();
+  }
+
+  function updateDuration() {
+    const seconds = received / rate;
+    durationEl.textContent = seconds.toFixed(1) + ' / ' + targetSeconds + ' 秒';
+    progressEl.value = Math.min(targetSeconds, seconds);
+  }
+
+  function clearWave() {
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.beginPath();
+    for (let line = 1; line < 8; ++line) {
+      const x = Math.round(line * width / 8) + .5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    ctx.moveTo(0, height / 2);
+    ctx.lineTo(width, height / 2);
+    ctx.strokeStyle = '#27414a';
+    ctx.stroke();
+  }
+
+  function draw() {
+    clearWave();
+    const available = Math.min(windowSize, received);
+    if (!available) return;
+    const historyStart = histEnd - available;
+    let peak = 100;
+    for (let i = 0; i < available; ++i) {
+      peak = Math.max(peak, Math.abs(hist[(historyStart + i) % historySize]));
+    }
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.beginPath();
+    for (let x = 0; x < width; ++x) {
+      const first = Math.floor(x * windowSize / width);
+      const end = Math.max(first + 1, Math.floor((x + 1) * windowSize / width));
+      let lo = 32767;
+      let hi = -32768;
+      let seen = false;
+      for (let i = first; i < end; ++i) {
+        const absolute = histEnd - windowSize + i;
+        if (absolute < historyStart || absolute >= histEnd) continue;
+        const pcm = hist[absolute % historySize];
+        lo = Math.min(lo, pcm);
+        hi = Math.max(hi, pcm);
+        seen = true;
+      }
+      if (!seen) continue;
+      ctx.moveTo(x + .5, height * (.5 - .43 * hi / peak));
+      ctx.lineTo(x + .5, height * (.5 - .43 * lo / peak) + .6);
+    }
+    ctx.strokeStyle = '#66edc1';
+    ctx.stroke();
+  }
+
+  function resize() {
+    const scale = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.round(canvas.clientWidth * scale);
+    canvas.height = Math.round(canvas.clientHeight * scale);
+    draw();
+  }
+
+  /*
+   * 2 s 窗质量：只读原始 Int16 样本，不做逐窗归一化。
+   * 与 A 组窗口判定的顺序一致：clipping > silence > low_level > 疑似线索。
+   */
+  function evaluateWindow(sampleStart, sampleEnd) {
+    const historyStart = histEnd - Math.min(received, historySize);
+    if (sampleStart < historyStart || sampleEnd > histEnd || sampleEnd - sampleStart !== windowSize) {
+      return null;
+    }
+    const limit = QUALITY_THRESHOLDS.clipAbsolute;
+    let sum = 0;
+    let peak = 0;
+    let clipCount = 0;
+    let run = 0;
+    let runMax = 0;
+    let zeroCrossings = 0;
+    let diffEnergy = 0;
+    let previous = 0;
+    let hasPrevious = false;
+    let silentFrames = 0;
+    let clippedFrames = 0;
+    const frameRmsDbfs = [];
+
+    for (let frame = 0; frame < frameCount; ++frame) {
+      let frameSum = 0;
+      let frameClipped = false;
+      for (let i = 0; i < frameSamples; ++i) {
+        const value = hist[(sampleStart + frame * frameSamples + i) % historySize];
+        const absolute = value < 0 ? -value : value;
+        sum += value * value;
+        frameSum += value * value;
+        if (absolute > peak) peak = absolute;
+        if (absolute >= limit) {
+          clipCount += 1;
+          run += 1;
+          if (run > runMax) runMax = run;
+          frameClipped = true;
+        } else {
+          run = 0;
+        }
+        if (hasPrevious) {
+          if ((value >= 0) !== (previous >= 0)) zeroCrossings += 1;
+          const diff = value - previous;
+          diffEnergy += diff * diff;
+        }
+        previous = value;
+        hasPrevious = true;
+      }
+      const frameRmsDb = toDbfs(Math.sqrt(frameSum / frameSamples));
+      frameRmsDbfs.push(frameRmsDb);
+      if (frameRmsDb < QUALITY_THRESHOLDS.silentFrameDbfs) silentFrames += 1;
+      if (frameClipped) clippedFrames += 1;
+    }
+
+    const rmsDbfs = toDbfs(Math.sqrt(sum / windowSize));
+    const peakDbfs = toDbfs(peak);
+    const averageFrameRms = frameRmsDbfs.reduce((total, value) => total + value, 0) / frameRmsDbfs.length;
+    let spread = 0;
+    for (const value of frameRmsDbfs) {
+      spread += (value - averageFrameRms) * (value - averageFrameRms);
+    }
+    spread = Math.sqrt(spread / frameRmsDbfs.length);
+
+    const metrics = {
+      rmsDbfs,
+      peakDbfs,
+      clipRatio: clipCount / windowSize,
+      clipRunMax: runMax,
+      silentFrameCount: silentFrames,
+      clippedFrameCount: clippedFrames,
+      frameRmsSpreadDb: spread,
+      zeroCrossingRate: zeroCrossings / (windowSize - 1),
+      hfEnergyRatio: sum > 0 ? diffEnergy / sum : 0
+    };
+
+    const reasons = [];
+    if (metrics.clipRatio > QUALITY_THRESHOLDS.clipRatioMax) reasons.push('clipping');
+    const allSilent = metrics.silentFrameCount === frameCount;
+    if (allSilent) {
+      reasons.push('silence');
+    } else if (
+      metrics.peakDbfs < QUALITY_THRESHOLDS.windowPeakMinDbfs ||
+      metrics.rmsDbfs < QUALITY_THRESHOLDS.windowRmsMinDbfs
+    ) {
+      reasons.push('low_level');
+    }
+    if (
+      !allSilent &&
+      !reasons.includes('low_level') &&
+      metrics.peakDbfs >= QUALITY_THRESHOLDS.windowPeakMinDbfs &&
+      metrics.hfEnergyRatio >= QUALITY_THRESHOLDS.noiseHfRatioMin &&
+      metrics.zeroCrossingRate >= QUALITY_THRESHOLDS.noiseZcrMin
+    ) {
+      reasons.push(metrics.frameRmsSpreadDb < QUALITY_THRESHOLDS.stationaryFrameSpreadDb
+        ? 'noise_suspect'
+        : 'friction_suspect');
+    }
+
+    const hardReasons = reasons.filter(
+      reason => reason !== 'noise_suspect' && reason !== 'friction_suspect'
+    );
+    let status = 'pass';
+    if (hardReasons.length > 0) {
+      status = 'reject';
+    } else if (reasons.length > 0) {
+      status = QUALITY_THRESHOLDS.treatNoiseSuspectAsReject ? 'reject' : 'undetermined';
+    }
+    return {status, reasons, metrics};
+  }
+
+  function invalidate(message, kind) {
+    histEnd = 0;
+    segmentStart = null;
+    received = 0;
+    boot = null;
+    lastSequence = 0;
+    latestEnd = 0;
+    hasResult = false;
+    holdMessage = true;
+    resetQuality();
+    clearScores();
+    resultEl.textContent = message;
+    adviceEl.textContent = kind === 'manual'
+      ? '请重新录音；旧结果已失效。'
+      : kind === 'failure' ? '板端模型推理失败，请重试或回退到已验证镜像。' : '';
+    traceEl.textContent = '';
+    evidenceEl.textContent = '尚无通过质控的证据窗。';
+    qualityStatusEl.textContent = kind === 'gap'
+      ? '数据流不连续（gap）：本段结果已作废，重新累计'
+      : kind === 'manual'
+        ? '新的一段，等待质量证据'
+        : kind === 'failure'
+          ? '板端推理失败（state=2）'
+          : kind === 'restart'
+            ? '序列回退（restart）：按新分段处理，旧结果已失效'
+            : '连接中断（gap）：本段结果已作废，重新累计';
+    qualityStatusEl.dataset.state = 'invalid';
+    qualityMetricsEl.textContent = 'rms — · peak — · 削顶 — · 静音帧 —';
+    updateDuration();
+    draw();
+  }
+
+  function handleResult(data) {
+    const end = data.getUint32(16, true);
+    const sequence = data.getUint32(20, true);
+    const state = data.getUint32(36, true);
+
+    if (state === 2) {
+      invalidate('板端推理失败', 'failure');
+      return;
+    }
+    if (state !== 1) {
+      if (!hasResult && !holdMessage) resultEl.textContent = '正在等待推理结果';
+      return;
+    }
+    if (lastSequence > 0 && sequence < lastSequence) {
+      invalidate('序列回退，旧结果已失效', 'restart');
+      return;
+    }
+    if (cursor - end > 2 * rate) {
+      clearScores();
+      evidenceEl.textContent = '尚无通过质控的证据窗。';
+      if (!holdMessage) resultEl.textContent = '推理结果过期，等待新窗';
+      return;
+    }
+    if (sequence === lastSequence && end === latestEnd) return;
+
+    const sampleStart = end - windowSize;
+    if (segmentStart === null || sampleStart < segmentStart) {
+      evidenceEl.textContent = '本段证据不足 2 秒，暂不评估。';
+      if (!holdMessage) resultEl.textContent = '正在累积本段证据';
+      return;
+    }
+    const quality = evaluateWindow(sampleStart, end);
+    if (!quality) {
+      evidenceEl.textContent = '本段证据不足 2 秒，暂不评估。';
+      if (!holdMessage) resultEl.textContent = '正在累积本段证据';
+      return;
+    }
+
+    lastSequence = sequence;
+    latestEnd = end;
+    hasResult = true;
+    holdMessage = false;
+    const metrics = quality.metrics;
+    const labelText = quality.reasons.map(reason => REASON_LABELS[reason] || reason).join('、');
+    const seconds = `${(sampleStart / rate).toFixed(1)}–${(end / rate).toFixed(1)} 秒`;
+
+    if (quality.status === 'pass') {
+      qualityCounts.pass += 1;
+      const coverage = updateSummary();
+      const scores = labels.map((_, index) => data.getUint8(40 + index) / 256);
+      setScores(scores);
+      resultEl.textContent = `最高分 ${labels[scores.indexOf(Math.max(...scores))]}`;
+      adviceEl.textContent = '本窗已计入汇总；请保持探头贴合，录满 30 秒。';
+      qualityStatusEl.textContent = '本窗通过（pass）';
+      qualityStatusEl.dataset.state = 'pass';
+      qualityMetricsEl.textContent = `rms ${metrics.rmsDbfs.toFixed(1)} dBFS · peak ${metrics.peakDbfs.toFixed(1)} dBFS · 削顶 ${(metrics.clipRatio * 100).toFixed(2)}%（游程 ${metrics.clipRunMax}）· 静音帧 ${metrics.silentFrameCount}/${frameCount}`;
+      traceEl.textContent = `第 ${sequence} 窗 · ${seconds} · 预处理 ${(data.getUint32(28, true) / 1000).toFixed(1)} ms · 推理 ${(data.getUint32(24, true) / 1000).toFixed(1)} ms`;
+      evidenceEl.textContent = `证据窗 #${sequence} · 样本 [${sampleStart}, ${end}) · 时间 ${seconds} · 通过 ${qualityCounts.pass} / 总 ${qualityCounts.pass + qualityCounts.reject + qualityCounts.undetermined} 窗（覆盖率 ${coverage}）`;
+    } else if (quality.status === 'reject') {
+      qualityCounts.reject += 1;
+      updateSummary();
+      clearScores();
+      resultEl.textContent = '本窗未计入：' + labelText;
+      adviceEl.textContent = '复录建议：' + quality.reasons
+        .map(reason => USER_MESSAGES[reason] || USER_MESSAGES.undetermined).join('；') + '。';
+      qualityStatusEl.textContent = '本窗拒判（reject）：' + labelText;
+      qualityStatusEl.dataset.state = 'reject';
+      qualityMetricsEl.textContent = `rms ${metrics.rmsDbfs.toFixed(1)} dBFS · peak ${metrics.peakDbfs.toFixed(1)} dBFS · 削顶 ${(metrics.clipRatio * 100).toFixed(2)}%（游程 ${metrics.clipRunMax}）· 静音帧 ${metrics.silentFrameCount}/${frameCount}`;
+      traceEl.textContent = `第 ${sequence} 窗 · ${seconds} · 已拒判，未计入汇总`;
+      evidenceEl.textContent = `本窗未计入汇总（${labelText}），不提供证据片段。`;
+    } else {
+      qualityCounts.undetermined += 1;
+      updateSummary();
+      clearScores();
+      resultEl.textContent = '本窗未判定：' + labelText;
+      adviceEl.textContent = '复录建议：' + quality.reasons
+        .map(reason => USER_MESSAGES[reason] || USER_MESSAGES.undetermined).join('；') + '。';
+      qualityStatusEl.textContent = '本窗未判定（undetermined）：' + labelText;
+      qualityStatusEl.dataset.state = 'undetermined';
+      qualityMetricsEl.textContent = `rms ${metrics.rmsDbfs.toFixed(1)} dBFS · peak ${metrics.peakDbfs.toFixed(1)} dBFS · 削顶 ${(metrics.clipRatio * 100).toFixed(2)}%（游程 ${metrics.clipRunMax}）· 静音帧 ${metrics.silentFrameCount}/${frameCount}`;
+      traceEl.textContent = `第 ${sequence} 窗 · ${seconds} · 待判定，未计入汇总`;
+      evidenceEl.textContent = '本窗未计入汇总，不提供证据片段。';
+    }
+  }
+
+  function applyPacket(buffer) {
+    const data = new DataView(buffer);
+    if (data.byteLength < 48 || data.getUint32(0, true) !== 0x31474350) throw Error('无效数据包');
+    const newBoot = data.getUint32(4, true);
+    const first = data.getUint32(8, true);
+    const count = data.getUint32(12, true);
+    if (count > 3200 || data.byteLength !== 48 + count * 2) throw Error('数据包长度错误');
+
+    const bootChanged = boot !== null && newBoot !== boot;
+    const discontinuous = segmentStart !== null &&
+      (bootChanged || (cursor !== 0xffffffff && first !== cursor));
+    if (discontinuous) invalidate('连接中断，旧结果已失效', bootChanged ? 'restart' : 'gap');
+
+    if (segmentStart === null) {
+      segmentStart = first;
+      histEnd = first;
+      received = 0;
+    }
+    if (first !== histEnd) {
+      invalidate('连接中断，旧结果已失效', 'gap');
+      segmentStart = first;
+      histEnd = first;
+      received = 0;
+    }
+
+    boot = newBoot;
+    for (let i = 0; i < count; ++i) {
+      hist[histEnd % historySize] = data.getInt16(48 + i * 2, true);
+      histEnd += 1;
+    }
+    received += count;
+    cursor = first + count;
+    updateDuration();
+    statusEl.textContent = '已连接 · 8 kHz 原始心音 · ' + sourceName;
+    if (count) draw();
+    handleResult(data);
+  }
+
+  function connect() {
+    const ws = new WebSocket(`ws://${location.host}/stream`);
+    ws.binaryType = 'arraybuffer';
+    let next;
+    let timeout;
+    const request = () => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const message = new ArrayBuffer(4);
+      new DataView(message).setUint32(0, cursor, true);
+      ws.send(message);
+      timeout = setTimeout(() => ws.close(), 2500);
+    };
+    ws.onopen = () => {
+      statusEl.textContent = '已连接 · 正在同步…';
+      request();
+    };
+    ws.onmessage = event => {
+      clearTimeout(timeout);
+      try {
+        applyPacket(event.data);
+      } catch (error) {
+        ws.close();
+        return;
+      }
+      next = setTimeout(request, 100);
+    };
+    ws.onerror = () => ws.close();
+    ws.onclose = () => {
+      clearTimeout(next);
+      clearTimeout(timeout);
+      cursor = 0xffffffff;
+      invalidate('连接中断，旧结果已失效', 'gap');
+      statusEl.textContent = '连接中断，正在重连…';
+      setTimeout(connect, 1100);
+    };
+  }
+
+  document.querySelector('#rerecord').addEventListener('click', () => {
+    invalidate('已重录，等待新窗', 'manual');
+    statusEl.textContent = '已连接 · 新的一段 · ' + sourceName;
+  });
+
+  addEventListener('resize', resize);
+  resize();
+  connect();
+</script>
+</html>

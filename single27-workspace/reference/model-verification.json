@@ -1,0 +1,242 @@
+{
+  "model_sha256": "d855db7cf46aa4f0aa3d72e27935d3e26b56709a5c5ed8bf0b9bbde4f99a4c1c",
+  "tflite_sha256": "0ef988af2923b643f37876fa0fffbec9d323594b5a3a6ac3dcb550d20e831d6f",
+  "bytes": 25280,
+  "ops": [
+    "CONV_2D",
+    "FULLY_CONNECTED",
+    "MAX_POOL_2D",
+    "RESHAPE",
+    "SOFTMAX",
+    "TANH"
+  ],
+  "input_quantization": [
+    0.007843137718737125,
+    -1
+  ],
+  "output_quantization": [
+    0.00390625,
+    -128
+  ],
+  "class_order": [
+    "AS",
+    "MS",
+    "MR",
+    "MVP",
+    "N"
+  ],
+  "calibration_windows": 765,
+  "holdout_windows": 100,
+  "fp32": {
+    "macro_f1": 0.9603857368015352,
+    "correct_by_class": [
+      20,
+      20,
+      19,
+      18,
+      19
+    ],
+    "counts_by_class": [
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "int8": {
+    "macro_f1": 0.9603857368015352,
+    "correct_by_class": [
+      20,
+      20,
+      19,
+      18,
+      19
+    ],
+    "counts_by_class": [
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "holdout_agreement": 100,
+  "max_fp32_export_delta": 5.960464477539062e-07,
+  "golden": [
+    {
+      "end": 16000,
+      "input_hash": "1ac1074b",
+      "output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 24000,
+      "input_hash": "0f47c042",
+      "output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 32000,
+      "input_hash": "9f471b60",
+      "output": [
+        -123,
+        -106,
+        -113,
+        -85,
+        44
+      ],
+      "reference_kernel_output": [
+        -123,
+        -106,
+        -113,
+        -85,
+        44
+      ]
+    },
+    {
+      "end": 40000,
+      "input_hash": "56991edc",
+      "output": [
+        -126,
+        126,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        -126,
+        126,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 48000,
+      "input_hash": "2f6bb061",
+      "output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 56000,
+      "input_hash": "00babf4e",
+      "output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 64000,
+      "input_hash": "85d98111",
+      "output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        127,
+        -128,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 72000,
+      "input_hash": "4ea03812",
+      "output": [
+        -128,
+        127,
+        -128,
+        -128,
+        -128
+      ],
+      "reference_kernel_output": [
+        -128,
+        127,
+        -128,
+        -128,
+        -128
+      ]
+    },
+    {
+      "end": 80000,
+      "input_hash": "1fc89c0a",
+      "output": [
+        -119,
+        -26,
+        1,
+        -128,
+        -113
+      ],
+      "reference_kernel_output": [
+        -119,
+        -17,
+        -8,
+        -128,
+        -113
+      ]
+    }
+  ],
+  "tensorflow": "2.20.0",
+  "pcm_samples": 37600,
+  "pcm_sources": [
+    {
+      "file": "probe-sim-reference.wav",
+      "sha256": "bcf99c26e2f6dd3fc47b9fddefef45aa93af28cab3d14034d77678e1e0346300"
+    },
+    {
+      "file": "pwa/samples/N_001.wav",
+      "sha256": "573347424ed24012db8d9336394227a1eef53432f6204f11a2d11daa3c1294a2"
+    }
+  ]
+}
